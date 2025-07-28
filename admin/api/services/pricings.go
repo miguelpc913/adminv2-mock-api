@@ -2,7 +2,6 @@ package services
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -199,7 +198,6 @@ func (sm *ServiceManager) PutPricingsConfiguration(w http.ResponseWriter, r *htt
 		return
 	}
 	if hasSpecificFields {
-		fmt.Println("Updated specific pricing")
 		specificPricing := models.SpecificPricing{}
 		if err := helpers.GetById(&specificPricing, r, sm.db); err != nil {
 			helpers.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "Specific pricing not found"})
@@ -218,7 +216,7 @@ func (sm *ServiceManager) PutPricingsConfiguration(w http.ResponseWriter, r *htt
 			return
 		}
 
-		if reqSpecific.RecurrentTime != nil {
+		if specificPricing.RecurrentTime != nil && reqSpecific.RecurrentTime != nil {
 			prevRecurrentTime := models.RecurrentTime{}
 			recurrentTimesUpdate := models.RecurrentTime{
 				Minutes: reqSpecific.RecurrentTime.Minutes,
@@ -233,8 +231,26 @@ func (sm *ServiceManager) PutPricingsConfiguration(w http.ResponseWriter, r *htt
 				return
 			}
 
+		} else if specificPricing.RecurrentTime != nil && reqSpecific.RecurrentTime == nil {
+			prevRecurrentTime := models.RecurrentTime{}
+			if err := sm.db.Delete(&prevRecurrentTime, "pricing_id = ?", specificPricing.PricingId).Error; err != nil {
+				helpers.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "Recurrent time not properly updated" + err.Error()})
+				return
+			}
+		} else if specificPricing.RecurrentTime == nil && reqSpecific.RecurrentTime != nil {
+			recurrentTimes := models.RecurrentTime{
+				PricingId: specificPricing.PricingId,
+				Minutes:   reqSpecific.RecurrentTime.Minutes,
+				Hours:     reqSpecific.RecurrentTime.Hours,
+			}
+
+			if err := sm.db.Create(&recurrentTimes).Error; err != nil {
+				helpers.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error() + " " + "new specific pricing recurrent times"})
+				return
+			}
 		}
-		if reqSpecific.DynamicPricingConfiguration != nil {
+
+		if specificPricing.DynamicPricingConfiguration != nil && reqSpecific.DynamicPricingConfiguration != nil {
 			dynamicPricingConfigsUpdate := models.DynamicPricingConfiguration{
 				PricingId: specificPricing.PricingId,
 				Type:      reqSpecific.DynamicPricingConfiguration.Type,
@@ -258,9 +274,35 @@ func (sm *ServiceManager) PutPricingsConfiguration(w http.ResponseWriter, r *htt
 					return
 				}
 			}
+		} else if specificPricing.DynamicPricingConfiguration != nil && reqSpecific.DynamicPricingConfiguration == nil {
+			prevDynamicPricingConfig := models.DynamicPricingConfiguration{}
+			if err := sm.db.First(&prevDynamicPricingConfig, "pricing_id = ?", specificPricing.PricingId).Error; err != nil {
+				helpers.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "DynamicpricingConfig not properly updated" + err.Error()})
+				return
+			}
+			sm.db.Model(&prevDynamicPricingConfig).Association("OccupancyRanges").Clear()
+			sm.db.Delete(&prevDynamicPricingConfig)
+		} else if specificPricing.DynamicPricingConfiguration == nil && reqSpecific.DynamicPricingConfiguration != nil {
+			dynamicPricingConfigs := models.DynamicPricingConfiguration{
+				PricingId: specificPricing.PricingId,
+				Type:      reqSpecific.DynamicPricingConfiguration.Type,
+				StartHour: reqSpecific.DynamicPricingConfiguration.StartHour,
+				EndHour:   reqSpecific.DynamicPricingConfiguration.EndHour,
+			}
+
+			if err := sm.db.Create(&dynamicPricingConfigs).Error; err != nil {
+				helpers.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error() + " " + "new specific pricing dynamic pricings"})
+				return
+			}
+			for _, occupancyRangeReq := range reqSpecific.DynamicPricingConfiguration.OccupancyRanges {
+				occupancyRange := models.OccupancyRange{DynamicPricingConfigurationId: dynamicPricingConfigs.DynamicPricingConfigurationId, Start: occupancyRangeReq.Start, End: occupancyRangeReq.End}
+				if err := sm.db.Create(&occupancyRange).Error; err != nil {
+					helpers.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error() + " " + "new specific pricing dynamic pricings occupancy range"})
+					return
+				}
+			}
 		}
 	} else if hasBaseFields {
-		fmt.Println("Updated main pricing")
 		mainPricing := models.MainPricing{}
 		if err := helpers.GetById(&mainPricing, r, sm.db); err != nil {
 			helpers.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "Main pricing not found"})
